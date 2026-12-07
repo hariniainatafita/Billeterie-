@@ -21,6 +21,10 @@ data class ClientUiState(
   val isTestingConnection: Boolean = false,
   val connectionStatus: String? = null,
   val connectionHealthy: Boolean? = null,
+  val connectedEventId: Long? = null,
+  val connectedEventName: String? = null,
+  val mismatchedEventId: Long? = null,
+  val mismatchedEventName: String? = null,
   val lastResult: ScanResponse? = null,
   val lastScannedCode: String? = null,
 )
@@ -34,7 +38,17 @@ class ClientViewModel(application: Application) : AndroidViewModel(application) 
   private var autoClearJob: Job? = null
 
   fun updateServerIp(ip: String) {
-    _uiState.update { it.copy(serverIp = ip, connectionStatus = null, connectionHealthy = null) }
+    _uiState.update {
+      it.copy(
+        serverIp = ip,
+        connectionStatus = null,
+        connectionHealthy = null,
+        connectedEventId = null,
+        connectedEventName = null,
+        mismatchedEventId = null,
+        mismatchedEventName = null,
+      )
+    }
   }
 
   fun setScanMode(mode: ScanMode) {
@@ -52,7 +66,7 @@ class ClientViewModel(application: Application) : AndroidViewModel(application) 
       _uiState.update {
         it.copy(
           isTestingConnection = true,
-          connectionStatus = "Test en cours…",
+          connectionStatus = "Vérification de l'événement…",
           connectionHealthy = null,
         )
       }
@@ -62,8 +76,30 @@ class ClientViewModel(application: Application) : AndroidViewModel(application) 
           isTestingConnection = false,
           connectionStatus = result.message,
           connectionHealthy = result.success,
+          connectedEventId = result.eventId,
+          connectedEventName = result.eventName,
+          mismatchedEventId = null,
+          mismatchedEventName = null,
         )
       }
+    }
+  }
+
+  fun acceptDetectedEventSwitch() {
+    val current = _uiState.value
+    val newId = current.mismatchedEventId ?: return
+    val newName = current.mismatchedEventName ?: return
+    _uiState.update {
+      it.copy(
+        connectedEventId = newId,
+        connectedEventName = newName,
+        connectionHealthy = true,
+        connectionStatus = "Connecté • Événement : $newName",
+        mismatchedEventId = null,
+        mismatchedEventName = null,
+        lastResult = null,
+        lastScannedCode = null,
+      )
     }
   }
 
@@ -73,17 +109,44 @@ class ClientViewModel(application: Application) : AndroidViewModel(application) 
 
     val current = _uiState.value
     if (current.isSending) return
-    // Évite les scans multiples consécutifs du même QR tant que la carte est affichée
     if (current.lastResult != null && current.lastScannedCode == code) return
 
     viewModelScope.launch {
       _uiState.update { it.copy(isSending = true, lastScannedCode = code) }
-      val response = scanClient.sendScan(current.serverIp, code, current.mode)
-      _uiState.update {
-        it.copy(
+      val response =
+        scanClient.sendScan(
+          ip = current.serverIp,
+          code = code,
+          mode = current.mode,
+          expectedEventId = current.connectedEventId,
+        )
+
+      _uiState.update { state ->
+        val detectedId = response.eventId
+        val detectedName = response.eventName
+        val hasMismatch =
+          state.connectedEventId != null &&
+            detectedId != null &&
+            detectedId != state.connectedEventId
+
+        state.copy(
           isSending = false,
           lastResult = response,
           lastScannedCode = code,
+          // Si le client n'avait pas encore testé le serveur, on mémorise l'événement reçu
+          connectedEventId = state.connectedEventId ?: detectedId,
+          connectedEventName = state.connectedEventName ?: detectedName,
+          connectionHealthy =
+            if (state.connectedEventId == null && detectedName != null) true
+            else state.connectionHealthy,
+          connectionStatus =
+            if (state.connectedEventId == null && detectedName != null) {
+              "Connecté • Événement : $detectedName"
+            } else {
+              state.connectionStatus
+            },
+          mismatchedEventId = if (hasMismatch) detectedId else null,
+          mismatchedEventName = if (hasMismatch) detectedName else null,
         )
       }
       scheduleAutoDismiss()
@@ -99,7 +162,7 @@ class ClientViewModel(application: Application) : AndroidViewModel(application) 
     autoClearJob?.cancel()
     autoClearJob =
       viewModelScope.launch {
-        delay(3500)
+        delay(3800)
         _uiState.update { it.copy(lastResult = null, lastScannedCode = null) }
       }
   }

@@ -8,12 +8,15 @@ enum class ScanMode(val apiValue: String, val label: String) {
 data class ScanResponse(
   val success: Boolean,
   val message: String,
+  val eventId: Long? = null,
+  val eventName: String? = null,
 )
 
 data class ScanLogEntry(
   val id: Long,
   val code: String,
   val mode: String,
+  val eventName: String,
   val success: Boolean,
   val message: String,
   val formattedTime: String,

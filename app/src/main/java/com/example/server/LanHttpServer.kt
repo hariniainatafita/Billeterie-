@@ -95,12 +95,7 @@ class LanHttpServer(
           writeHttpResponse(socket, 204, "No Content", "")
         }
         request.method == "GET" && request.path == "/ping" -> {
-          val json =
-            JSONObject()
-              .put("success", true)
-              .put("message", "Serveur Admin en ligne")
-              .toString()
-          writeHttpResponse(socket, 200, "OK", json)
+          handlePingRequest(socket)
         }
         request.method == "POST" && request.path == "/scan" -> {
           handleScanRequest(socket, request.body)
@@ -117,11 +112,36 @@ class LanHttpServer(
     }
   }
 
+  private suspend fun handlePingRequest(socket: Socket) {
+    val activeEvent = repository.getActiveEventOnce()
+    val json = JSONObject()
+    if (activeEvent != null) {
+      json
+        .put("success", true)
+        .put("message", "Connecté • Événement : ${activeEvent.name}")
+        .put("eventId", activeEvent.id)
+        .put("eventName", activeEvent.name)
+    } else {
+      json
+        .put("success", false)
+        .put("message", "Serveur en ligne, mais aucun événement actif créé")
+        .put("eventId", JSONObject.NULL)
+        .put("eventName", JSONObject.NULL)
+    }
+    writeHttpResponse(socket, 200, "OK", json.toString())
+  }
+
   private suspend fun handleScanRequest(socket: Socket, rawBody: String) {
     try {
       val json = JSONObject(rawBody)
       val code = json.optString("code", "").trim()
       val modeStr = json.optString("mode", "").trim().uppercase(Locale.ROOT)
+      val expectedEventId =
+        if (json.has("expectedEventId") && !json.isNull("expectedEventId")) {
+          json.optLong("expectedEventId", -1L).takeIf { it > 0L }
+        } else {
+          null
+        }
 
       val mode =
         when (modeStr) {
@@ -147,12 +167,13 @@ class LanHttpServer(
         return
       }
 
-      val result = repository.processScan(code, mode)
+      val result = repository.processScan(code, mode, expectedEventId)
       _scanLogs.tryEmit(
         ScanLogEntry(
           id = logIdGen.getAndIncrement(),
           code = code,
           mode = mode.apiValue,
+          eventName = result.eventName ?: "Aucun",
           success = result.success,
           message = result.message,
           formattedTime = timeFormat.format(Date()),
@@ -163,6 +184,8 @@ class LanHttpServer(
         JSONObject()
           .put("success", result.success)
           .put("message", result.message)
+          .put("eventId", result.eventId ?: JSONObject.NULL)
+          .put("eventName", result.eventName ?: JSONObject.NULL)
           .toString()
       writeHttpResponse(socket, 200, "OK", body)
     } catch (e: Exception) {
@@ -183,7 +206,6 @@ class LanHttpServer(
 
   private fun readHttpRequest(input: BufferedInputStream): HttpRequestData? {
     val headerBuffer = StringBuilder()
-    var prev = 0
     var matchedEnd = false
 
     while (true) {
@@ -198,7 +220,6 @@ class LanHttpServer(
         break
       }
       if (headerBuffer.length > 16384) return null
-      prev = b
     }
     if (!matchedEnd && headerBuffer.isEmpty()) return null
 

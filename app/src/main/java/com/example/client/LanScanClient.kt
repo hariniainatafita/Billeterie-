@@ -40,6 +40,7 @@ class LanScanClient {
     ip: String,
     code: String,
     mode: ScanMode,
+    expectedEventId: Long? = null,
     port: Int = 8080,
   ): ScanResponse =
     withContext(Dispatchers.IO) {
@@ -48,13 +49,15 @@ class LanScanClient {
         return@withContext ScanResponse(false, "Veuillez saisir l'IP du serveur Admin.")
       }
 
-      val payload =
-        JSONObject().put("code", code.trim()).put("mode", mode.apiValue).toString()
+      val payloadObj = JSONObject().put("code", code.trim()).put("mode", mode.apiValue)
+      if (expectedEventId != null) {
+        payloadObj.put("expectedEventId", expectedEventId)
+      }
 
       val request =
         Request.Builder()
           .url("http://$cleanIp:$port/scan")
-          .post(payload.toRequestBody(jsonMediaType))
+          .post(payloadObj.toString().toRequestBody(jsonMediaType))
           .build()
 
       executeRequest(request, cleanIp, port)
@@ -66,9 +69,23 @@ class LanScanClient {
         val bodyStr = response.body?.string().orEmpty()
         if (response.code == 200 || response.code == 400) {
           val json = JSONObject(bodyStr)
+          val eventId =
+            if (json.has("eventId") && !json.isNull("eventId")) {
+              json.optLong("eventId", -1L).takeIf { it > 0L }
+            } else {
+              null
+            }
+          val eventName =
+            if (json.has("eventName") && !json.isNull("eventName")) {
+              json.optString("eventName", "").takeIf { it.isNotBlank() }
+            } else {
+              null
+            }
           ScanResponse(
             success = json.optBoolean("success", false),
             message = json.optString("message", "Réponse invalide"),
+            eventId = eventId,
+            eventName = eventName,
           )
         } else {
           ScanResponse(

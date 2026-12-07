@@ -1,9 +1,9 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
-import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.EventEntity
 import com.example.data.TicketDatabase
 import com.example.data.TicketEntity
 import com.example.data.TicketRepository
@@ -12,11 +12,8 @@ import com.example.model.ScanLogEntry
 import com.example.server.LanHttpServer
 import com.example.server.NetworkIpHelper
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -27,8 +24,11 @@ data class AdminUiState(
   val isStarting: Boolean = true,
   val localIp: String? = null,
   val port: Int = LanHttpServer.DEFAULT_PORT,
+  val events: List<EventEntity> = emptyList(),
+  val activeEvent: EventEntity? = null,
   val ticketCount: Int = 0,
-  val recentTickets: List<TicketEntity> = emptyList(),
+  val enteredCount: Int = 0,
+  val registeredTickets: List<TicketEntity> = emptyList(),
   val logs: List<ScanLogEntry> = emptyList(),
   val isExporting: Boolean = false,
   val errorMessage: String? = null,
@@ -42,9 +42,6 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
   private val _uiState = MutableStateFlow(AdminUiState())
   val uiState: StateFlow<AdminUiState> = _uiState.asStateFlow()
 
-  private val _shareIntentEvent = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
-  val shareIntentEvent: SharedFlow<Intent> = _shareIntentEvent.asSharedFlow()
-
   init {
     val db = TicketDatabase.getInstance(application)
     repository = TicketRepository(db.ticketDao())
@@ -57,13 +54,28 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
   private fun observeDatabase() {
     viewModelScope.launch {
-      repository.ticketCount.collect { count ->
+      repository.allEvents.collect { events ->
+        _uiState.update { it.copy(events = events) }
+      }
+    }
+    viewModelScope.launch {
+      repository.activeEvent.collect { active ->
+        _uiState.update { it.copy(activeEvent = active) }
+      }
+    }
+    viewModelScope.launch {
+      repository.activeTicketCount.collect { count ->
         _uiState.update { it.copy(ticketCount = count) }
       }
     }
     viewModelScope.launch {
-      repository.allTickets.collect { tickets ->
-        _uiState.update { it.copy(recentTickets = tickets) }
+      repository.activeEnteredCount.collect { count ->
+        _uiState.update { it.copy(enteredCount = count) }
+      }
+    }
+    viewModelScope.launch {
+      repository.activeEventTickets.collect { tickets ->
+        _uiState.update { it.copy(registeredTickets = tickets) }
       }
     }
   }
@@ -111,22 +123,93 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun exportAndShareExcel() {
+  fun createEvent(name: String) {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return
+    viewModelScope.launch {
+      val created = repository.createAndActivateEvent(trimmed)
+      if (created != null) {
+        _uiState.update {
+          it.copy(
+            logs = emptyList(),
+            statusBanner = "Événement « ${created.name} » créé et activé",
+          )
+        }
+      }
+    }
+  }
+
+  fun selectEvent(event: EventEntity) {
+    viewModelScope.launch {
+      repository.selectActiveEvent(event.id)
+      _uiState.update {
+        it.copy(
+          logs = emptyList(),
+          statusBanner = "Événement actif : « ${event.name} »",
+        )
+      }
+    }
+  }
+
+  fun deleteEvent(event: EventEntity) {
+    viewModelScope.launch {
+      repository.deleteEvent(event.id)
+      _uiState.update {
+        it.copy(statusBanner = "Événement « ${event.name} » supprimé")
+      }
+    }
+  }
+
+  fun clearActiveEventRegistry() {
+    val active = _uiState.value.activeEvent ?: return
+    viewModelScope.launch {
+      repository.clearTicketsForActiveEvent()
+      _uiState.update {
+        it.copy(
+          logs = emptyList(),
+          statusBanner = "Registre vidé pour « ${active.name} »",
+        )
+      }
+    }
+  }
+
+  fun deleteTicket(ticket: TicketEntity) {
+    viewModelScope.launch {
+      repository.deleteTicketById(ticket.id)
+      _uiState.update { it.copy(statusBanner = "Billet ${ticket.code} supprimé") }
+    }
+  }
+
+  fun exportExcelToDownloads() {
     if (_uiState.value.isExporting) return
     viewModelScope.launch {
       _uiState.update { it.copy(isExporting = true, statusBanner = null) }
       try {
         val context = getApplication<Application>()
-        val tickets = repository.getAllTicketsOnce()
-        val file = XlsxExporter.exportTickets(context, tickets)
-        val shareIntent = XlsxExporter.createShareIntent(context, file, tickets.size)
+        val (event, tickets) = repository.getActiveEventTicketsOnce()
+        if (event == null) {
+          _uiState.update {
+            it.copy(
+              isExporting = false,
+              statusBanner = "Créez ou sélectionnez d'abord un événement.",
+            )
+          }
+          return@launch
+        }
+
+        val result =
+          XlsxExporter.exportTicketsToDownloads(
+            context = context,
+            eventName = event.name,
+            tickets = tickets,
+          )
         _uiState.update {
           it.copy(
             isExporting = false,
-            statusBanner = "Export réussi : ${file.name} (${tickets.size} billets)",
+            statusBanner =
+              "Fichier enregistré (${tickets.size} billets) : ${result.savedLocationLabel}",
           )
         }
-        _shareIntentEvent.tryEmit(shareIntent)
       } catch (e: Exception) {
         _uiState.update {
           it.copy(

@@ -90,12 +90,21 @@ fun ScanResultCard(
               fontWeight = FontWeight.Bold,
               color = Color.White,
             )
+            if (!result.eventName.isNullOrBlank()) {
+              Text(
+                text = "Événement : ${result.eventName}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.padding(top = 3.dp),
+              )
+            }
             if (!ticketCode.isNullOrBlank()) {
               Text(
                 text = "Billet : $ticketCode",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.padding(top = 4.dp),
+                color = Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.padding(top = 2.dp),
               )
             }
           }

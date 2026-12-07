@@ -33,11 +33,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.PointOfSale
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,6 +76,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -175,13 +178,13 @@ fun ClientScannerScreen(
       modifier = Modifier.fillMaxSize().padding(innerPadding),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      // Panneau configuration IP & Mode (Caisse / Entrée)
+      // Panneau configuration IP, Bannière d'événement connecté & Mode (Caisse / Entrée)
       Column(
         modifier =
           Modifier.fillMaxWidth()
             .widthIn(max = 640.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -209,19 +212,67 @@ fun ClientScannerScreen(
           }
         }
 
-        if (uiState.connectionStatus != null) {
-          val statusColor =
-            when (uiState.connectionHealthy) {
-              true -> SuccessGreen
-              false -> ErrorCrimson
-              null -> MaterialTheme.colorScheme.onSurfaceVariant
+        // Bannière indiquant clairement dans quel événement le client scanne
+        val eventBannerBg =
+          when {
+            uiState.mismatchedEventName != null -> ErrorCrimson.copy(alpha = 0.14f)
+            uiState.connectedEventName != null -> SuccessGreen.copy(alpha = 0.14f)
+            uiState.connectionHealthy == false -> ErrorCrimson.copy(alpha = 0.12f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+          }
+        val eventBannerContent =
+          when {
+            uiState.mismatchedEventName != null -> ErrorCrimson
+            uiState.connectedEventName != null -> SuccessGreen
+            uiState.connectionHealthy == false -> ErrorCrimson
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+          }
+
+        Surface(
+          color = eventBannerBg,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().testTag("client_event_banner"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector =
+                if (uiState.mismatchedEventName != null || uiState.connectionHealthy == false) {
+                  Icons.Rounded.Warning
+                } else {
+                  Icons.Rounded.Event
+                },
+              contentDescription = null,
+              tint = eventBannerContent,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text =
+                when {
+                  uiState.mismatchedEventName != null ->
+                    "Conflit : serveur sur « ${uiState.mismatchedEventName} » (attendu : « ${uiState.connectedEventName} »)"
+                  uiState.connectedEventName != null ->
+                    "Événement : ${uiState.connectedEventName}"
+                  uiState.connectionStatus != null -> uiState.connectionStatus!!
+                  else -> "Appuyez sur Tester pour identifier l'événement Admin"
+                },
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.SemiBold,
+              color = eventBannerContent,
+              modifier = Modifier.weight(1f),
+            )
+            if (uiState.mismatchedEventName != null) {
+              TextButton(
+                onClick = { viewModel.acceptDetectedEventSwitch() },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+              ) {
+                Text("Basculer", color = ErrorCrimson, fontWeight = FontWeight.Bold)
+              }
             }
-          Text(
-            text = uiState.connectionStatus!!,
-            style = MaterialTheme.typography.bodySmall,
-            color = statusColor,
-            modifier = Modifier.testTag("connection_status_text"),
-          )
+          }
         }
 
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -258,7 +309,6 @@ fun ClientScannerScreen(
             modifier = Modifier.fillMaxSize(),
           )
 
-          // Viseur QR centré
           Canvas(modifier = Modifier.fillMaxSize()) {
             val boxSize = (size.minDimension * 0.62f).coerceAtMost(280.dp.toPx())
             val left = (size.width - boxSize) / 2f
@@ -272,7 +322,6 @@ fun ClientScannerScreen(
             )
           }
         } else {
-          // État sans permission caméra avec action claire + saisie manuelle disponible
           Column(
             modifier = Modifier.fillMaxSize().padding(28.dp),
             verticalArrangement = Arrangement.Center,
@@ -323,7 +372,6 @@ fun ClientScannerScreen(
           }
         }
 
-        // Carte de résultat animée (Verte / Rouge)
         ScanResultCard(
           result = uiState.lastResult,
           ticketCode = uiState.lastScannedCode,

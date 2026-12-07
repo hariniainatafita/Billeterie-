@@ -2,11 +2,9 @@ package com.example.export
 
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.core.content.FileProvider
 import com.example.data.TicketEntity
 import java.io.File
 import java.io.FileOutputStream
@@ -19,70 +17,78 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+data class ExcelExportResult(
+  val fileName: String,
+  val savedLocationLabel: String,
+  val file: File,
+)
+
 object XlsxExporter {
   private const val XLSX_MIME =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-  suspend fun exportTickets(context: Context, tickets: List<TicketEntity>): File =
+  suspend fun exportTicketsToDownloads(
+    context: Context,
+    eventName: String,
+    tickets: List<TicketEntity>,
+  ): ExcelExportResult =
     withContext(Dispatchers.IO) {
       val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-      val fileName = "billetterie_$stamp.xlsx"
+      val safeEvent =
+        eventName
+          .trim()
+          .replace(Regex("[^a-zA-Z0-9_-]+"), "_")
+          .trim('_')
+          .ifEmpty { "evenement" }
+          .take(24)
+      val fileName = "billetterie_${safeEvent}_$stamp.xlsx"
 
-      val downloadsDir =
+      val appDownloadsDir =
         context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-      if (!downloadsDir.exists()) downloadsDir.mkdirs()
+      if (!appDownloadsDir.exists()) appDownloadsDir.mkdirs()
 
-      val outFile = File(downloadsDir, fileName)
-      FileOutputStream(outFile).use { fos -> writeXlsxZip(fos, tickets) }
+      val localFile = File(appDownloadsDir, fileName)
+      FileOutputStream(localFile).use { fos -> writeXlsxZip(fos, eventName, tickets) }
 
-      // Copie dans le dossier Téléchargements public sur Android 10+ sans permission requise
+      var locationLabel = localFile.absolutePath
+
+      // Enregistrement direct dans le dossier public Téléchargements (Android 10+), sans menu de partage
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        try {
-          val values =
-            ContentValues().apply {
-              put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-              put(MediaStore.Downloads.MIME_TYPE, XLSX_MIME)
-              put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-            }
-          val resolver = context.contentResolver
-          val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-          if (uri != null) {
-            resolver.openOutputStream(uri)?.use { os ->
-              outFile.inputStream().use { input -> input.copyTo(os) }
-            }
+        val values =
+          ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, XLSX_MIME)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
           }
-        } catch (_: Exception) {
-          // Le fichier local dans externalFilesDir reste disponible pour le partage
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+          resolver.openOutputStream(uri)?.use { os ->
+            localFile.inputStream().use { input -> input.copyTo(os) }
+          }
+          locationLabel = "Téléchargements/$fileName"
         }
       }
 
-      outFile
+      ExcelExportResult(
+        fileName = fileName,
+        savedLocationLabel = locationLabel,
+        file = localFile,
+      )
     }
 
-  fun createShareIntent(context: Context, file: File, ticketCount: Int): Intent {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    val sendIntent =
-      Intent(Intent.ACTION_SEND).apply {
-        type = XLSX_MIME
-        putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, "Export Billetterie Spectacle")
-        putExtra(
-          Intent.EXTRA_TEXT,
-          "Export des billets du spectacle ($ticketCount billets enregistrés).",
-        )
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      }
-    return Intent.createChooser(sendIntent, "Partager le fichier Excel")
-  }
-
-  private fun writeXlsxZip(outputStream: java.io.OutputStream, tickets: List<TicketEntity>) {
+  private fun writeXlsxZip(
+    outputStream: java.io.OutputStream,
+    eventName: String,
+    tickets: List<TicketEntity>,
+  ) {
     ZipOutputStream(outputStream).use { zip ->
       writeEntry(zip, "[Content_Types].xml", contentTypesXml())
       writeEntry(zip, "_rels/.rels", rootRelsXml())
       writeEntry(zip, "xl/workbook.xml", workbookXml())
       writeEntry(zip, "xl/_rels/workbook.xml.rels", workbookRelsXml())
       writeEntry(zip, "xl/styles.xml", stylesXml())
-      writeEntry(zip, "xl/worksheets/sheet1.xml", sheetXml(tickets))
+      writeEntry(zip, "xl/worksheets/sheet1.xml", sheetXml(eventName, tickets))
     }
   }
 
@@ -148,14 +154,16 @@ object XlsxExporter {
   </cellXfs>
 </styleSheet>"""
 
-  private fun sheetXml(tickets: List<TicketEntity>): String {
+  private fun sheetXml(eventName: String, tickets: List<TicketEntity>): String {
     val rows = StringBuilder()
-    // En-tête (Ligne 1, style s="1")
     rows.append(
       """<row r="1">
         <c r="A1" t="inlineStr" s="1"><is><t>Numéro de Billet</t></is></c>
         <c r="B1" t="inlineStr" s="1"><is><t>Date de Paiement</t></is></c>
         <c r="C1" t="inlineStr" s="1"><is><t>Heure</t></is></c>
+        <c r="D1" t="inlineStr" s="1"><is><t>Statut Entrée</t></is></c>
+        <c r="E1" t="inlineStr" s="1"><is><t>Heure d'Entrée</t></is></c>
+        <c r="F1" t="inlineStr" s="1"><is><t>Événement</t></is></c>
       </row>"""
     )
 
@@ -165,6 +173,9 @@ object XlsxExporter {
       rows.append(cellXml("A$rowNum", ticket.code))
       rows.append(cellXml("B$rowNum", ticket.paymentDate))
       rows.append(cellXml("C$rowNum", ticket.paymentTime))
+      rows.append(cellXml("D$rowNum", if (ticket.isUsedForEntry) "Entré" else "Non entré"))
+      rows.append(cellXml("E$rowNum", ticket.entryTime ?: "-"))
+      rows.append(cellXml("F$rowNum", eventName))
       rows.append("</row>")
     }
 
@@ -174,6 +185,9 @@ object XlsxExporter {
     <col min="1" max="1" width="28" customWidth="1"/>
     <col min="2" max="2" width="18" customWidth="1"/>
     <col min="3" max="3" width="14" customWidth="1"/>
+    <col min="4" max="4" width="16" customWidth="1"/>
+    <col min="5" max="5" width="16" customWidth="1"/>
+    <col min="6" max="6" width="26" customWidth="1"/>
   </cols>
   <sheetData>
     $rows
