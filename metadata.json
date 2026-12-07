@@ -1,0 +1,6 @@
+{
+  "name": "BilletLAN",
+  "description": "Système de billetterie hors-ligne sur réseau Wi-Fi local (Admin serveur SQLite + Clients scanner QR).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,40 @@
+<resources>
+    <string name="app_name">BilletLAN</string>
+    <string name="role_title">Billetterie Spectacle</string>
+    <string name="role_subtitle">Système hors-ligne sur réseau Wi-Fi local (LAN)</string>
+    <string name="role_admin_title">Mode Admin (Serveur)</string>
+    <string name="role_admin_desc">Héberge la base SQLite centrale sur le port 8080, contrôle les doublons et exporte le fichier Excel.</string>
+    <string name="role_client_title">Mode Client (Scanner)</string>
+    <string name="role_client_desc">Scanne les QR codes en mode Caisse ou Entrée sans stockage local via le serveur Admin.</string>
+    <string name="wifi_hint">Connectez les 8 smartphones au même Wi-Fi ou Hotspot</string>
+
+    <string name="admin_screen_title">Mode Admin • Serveur LAN</string>
+    <string name="admin_server_running">Serveur HTTP actif (Port 8080)</string>
+    <string name="admin_server_starting">Démarrage du serveur HTTP…</string>
+    <string name="admin_ip_label">Adresse IP locale à saisir sur les clients</string>
+    <string name="admin_ip_missing">IP non détectée (activez le Wi-Fi ou Hotspot)</string>
+    <string name="admin_tickets_count">Billets enregistrés</string>
+    <string name="admin_export_excel">Exporter Excel</string>
+    <string name="admin_exporting">Exportation…</string>
+    <string name="admin_logs_title">Journal des scans en direct</string>
+    <string name="admin_logs_empty">En attente des scans des clients…</string>
+    <string name="admin_refresh_ip">Actualiser l\'IP</string>
+
+    <string name="client_screen_title">Scanner Client</string>
+    <string name="client_ip_label">IP du serveur Admin</string>
+    <string name="client_ip_hint">Ex : 192.168.43.1</string>
+    <string name="client_test_connection">Tester</string>
+    <string name="client_mode_caisse">Caisse</string>
+    <string name="client_mode_entree">Entrée</string>
+    <string name="client_manual_entry">Saisie manuelle</string>
+    <string name="client_camera_permission_title">Accès caméra requis</string>
+    <string name="client_camera_permission_desc">Autorisez la caméra pour scanner les QR codes des billets ou utilisez la saisie manuelle.</string>
+    <string name="client_grant_camera">Autoriser la caméra</string>
+    <string name="client_torch_toggle">Lampe torche</string>
+    <string name="client_manual_dialog_title">Saisir un code billet</string>
+    <string name="client_manual_dialog_hint">Ex : SPEC-2026-0042</string>
+    <string name="client_send_code">Valider le billet</string>
+    <string name="client_cancel">Annuler</string>
+    <string name="back_cd">Retour</string>
+    <string name="close_cd">Fermer</string>
+</resources>
