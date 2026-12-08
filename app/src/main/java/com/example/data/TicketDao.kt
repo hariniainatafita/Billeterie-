@@ -19,6 +19,12 @@ interface TicketDao {
   @Query("SELECT * FROM events WHERE is_active = 1 LIMIT 1")
   suspend fun getActiveEventOnce(): EventEntity?
 
+  @Query("SELECT * FROM events WHERE login_id = :loginId AND password_hash = :passwordHash LIMIT 1")
+  suspend fun findEventByCredentials(loginId: String, passwordHash: String): EventEntity?
+
+  @Query("SELECT * FROM events WHERE name = :name AND login_id = :loginId LIMIT 1")
+  suspend fun findEventByNameAndLogin(name: String, loginId: String): EventEntity?
+
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertEvent(event: EventEntity): Long
 
@@ -27,6 +33,9 @@ interface TicketDao {
 
   @Query("UPDATE events SET is_active = 1 WHERE id = :eventId")
   suspend fun activateEvent(eventId: Long)
+
+  @Query("UPDATE events SET password_hash = :passwordHash WHERE id = :eventId")
+  suspend fun updateEventPasswordHash(eventId: Long, passwordHash: String)
 
   @Transaction
   suspend fun setActiveEvent(eventId: Long) {
@@ -75,4 +84,7 @@ interface TicketDao {
 
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insert(ticket: TicketEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertTickets(tickets: List<TicketEntity>)
 }

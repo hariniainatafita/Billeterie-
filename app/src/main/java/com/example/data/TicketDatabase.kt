@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [EventEntity::class, TicketEntity::class], version = 3, exportSchema = false)
+@Database(entities = [EventEntity::class, TicketEntity::class], version = 4, exportSchema = false)
 abstract class TicketDatabase : RoomDatabase() {
   abstract fun ticketDao(): TicketDao
 
@@ -71,6 +71,14 @@ abstract class TicketDatabase : RoomDatabase() {
         }
       }
 
+    private val MIGRATION_3_4 =
+      object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE events ADD COLUMN login_id TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE events ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
+        }
+      }
+
     fun getInstance(context: Context): TicketDatabase {
       return instance
         ?: synchronized(this) {
@@ -80,7 +88,7 @@ abstract class TicketDatabase : RoomDatabase() {
                 TicketDatabase::class.java,
                 "billetterie_spectacle.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
               .build()
               .also { instance = it }
         }

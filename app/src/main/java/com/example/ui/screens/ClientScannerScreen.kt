@@ -37,7 +37,9 @@ import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PointOfSale
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
@@ -203,9 +205,23 @@ fun ClientScannerScreen(
           )
 
           FilledTonalButton(
+            onClick = { viewModel.discoverAdminOnWifi() },
+            enabled = !uiState.isDiscovering,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
+            modifier =
+              Modifier.minimumInteractiveComponentSize().testTag("discover_admin_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Radar,
+              contentDescription = "Détecter l'Admin sur le Wi-Fi",
+              modifier = Modifier.size(18.dp),
+            )
+          }
+
+          FilledTonalButton(
             onClick = { viewModel.testConnection() },
             enabled = !uiState.isTestingConnection,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
             modifier = Modifier.minimumInteractiveComponentSize().testTag("test_connection_button"),
           ) {
             Text(stringResource(R.string.client_test_connection))
@@ -284,16 +300,25 @@ fun ClientScannerScreen(
               icon = {
                 Icon(
                   imageVector =
-                    if (scanMode == ScanMode.CAISSE) Icons.Rounded.PointOfSale
-                    else Icons.Rounded.VerifiedUser,
+                    when (scanMode) {
+                      ScanMode.CAISSE -> Icons.Rounded.PointOfSale
+                      ScanMode.VERIF_PAIEMENT -> Icons.Rounded.Payments
+                      ScanMode.ENTREE -> Icons.Rounded.VerifiedUser
+                    },
                   contentDescription = null,
+                  modifier = Modifier.size(18.dp),
                 )
               },
               modifier = Modifier.testTag("mode_${scanMode.apiValue.lowercase()}_button"),
             ) {
               Text(
-                if (scanMode == ScanMode.CAISSE) stringResource(R.string.client_mode_caisse)
-                else stringResource(R.string.client_mode_entree)
+                text =
+                  when (scanMode) {
+                    ScanMode.CAISSE -> stringResource(R.string.client_mode_caisse)
+                    ScanMode.VERIF_PAIEMENT -> stringResource(R.string.client_mode_verif)
+                    ScanMode.ENTREE -> stringResource(R.string.client_mode_entree)
+                  },
+                maxLines = 1,
               )
             }
           }

@@ -18,9 +18,9 @@ import org.json.JSONObject
 class LanScanClient {
   private val client =
     OkHttpClient.Builder()
-      .connectTimeout(4, TimeUnit.SECONDS)
-      .readTimeout(5, TimeUnit.SECONDS)
-      .writeTimeout(4, TimeUnit.SECONDS)
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(4, TimeUnit.SECONDS)
+      .writeTimeout(3, TimeUnit.SECONDS)
       .build()
 
   private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -41,6 +41,7 @@ class LanScanClient {
     code: String,
     mode: ScanMode,
     expectedEventId: Long? = null,
+    expectedEventName: String? = null,
     port: Int = 8080,
   ): ScanResponse =
     withContext(Dispatchers.IO) {
@@ -52,6 +53,9 @@ class LanScanClient {
       val payloadObj = JSONObject().put("code", code.trim()).put("mode", mode.apiValue)
       if (expectedEventId != null) {
         payloadObj.put("expectedEventId", expectedEventId)
+      }
+      if (!expectedEventName.isNullOrBlank()) {
+        payloadObj.put("expectedEventName", expectedEventName)
       }
 
       val request =
@@ -95,13 +99,29 @@ class LanScanClient {
         }
       }
     } catch (_: SocketTimeoutException) {
-      ScanResponse(false, "Serveur injoignable (délai d'attente dépassé)")
+      ScanResponse(
+        success = false,
+        message = "Serveur injoignable (délai d'attente dépassé)",
+        isNetworkUnreachable = true,
+      )
     } catch (_: ConnectException) {
-      ScanResponse(false, "Serveur injoignable sur $ip:$port. Vérifiez l'IP et le Wi-Fi.")
+      ScanResponse(
+        success = false,
+        message = "Serveur injoignable sur $ip:$port. Vérifiez l'IP et le Wi-Fi.",
+        isNetworkUnreachable = true,
+      )
     } catch (_: UnknownHostException) {
-      ScanResponse(false, "Adresse IP invalide : $ip")
+      ScanResponse(
+        success = false,
+        message = "Adresse IP invalide : $ip",
+        isNetworkUnreachable = true,
+      )
     } catch (e: IOException) {
-      ScanResponse(false, "Erreur réseau : ${e.localizedMessage ?: "Connexion impossible"}")
+      ScanResponse(
+        success = false,
+        message = "Erreur réseau : ${e.localizedMessage ?: "Connexion impossible"}",
+        isNetworkUnreachable = true,
+      )
     } catch (e: Exception) {
       ScanResponse(false, "Erreur de communication : ${e.localizedMessage ?: "Inconnue"}")
     }

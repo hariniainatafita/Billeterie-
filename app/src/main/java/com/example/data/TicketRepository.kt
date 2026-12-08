@@ -13,6 +13,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+data class EventSnapshot(
+  val event: EventEntity,
+  val tickets: List<TicketEntity>,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class TicketRepository(private val ticketDao: TicketDao) {
   private val writeMutex = Mutex()
@@ -39,9 +44,16 @@ class TicketRepository(private val ticketDao: TicketDao) {
 
   suspend fun getActiveEventOnce(): EventEntity? = ticketDao.getActiveEventOnce()
 
-  suspend fun createAndActivateEvent(name: String): EventEntity? {
+  suspend fun createAndActivateEvent(
+    name: String,
+    loginId: String,
+    rawPassword: String,
+  ): EventEntity? {
     val cleanName = name.trim()
-    if (cleanName.isEmpty()) return null
+    val cleanLogin = loginId.trim()
+    val cleanPassword = rawPassword.trim()
+    if (cleanName.isEmpty() || cleanLogin.isEmpty() || cleanPassword.isEmpty()) return null
+
     return writeMutex.withLock {
       ticketDao.deactivateAllEvents()
       val entity =
@@ -49,6 +61,8 @@ class TicketRepository(private val ticketDao: TicketDao) {
           name = cleanName,
           createdAt = System.currentTimeMillis(),
           isActive = true,
+          loginId = cleanLogin,
+          passwordHash = PasswordHasher.sha256(cleanPassword),
         )
       val id = ticketDao.insertEvent(entity)
       entity.copy(id = id)
@@ -58,6 +72,78 @@ class TicketRepository(private val ticketDao: TicketDao) {
   suspend fun selectActiveEvent(eventId: Long) {
     writeMutex.withLock { ticketDao.setActiveEvent(eventId) }
   }
+
+  suspend fun authenticateLocalEvent(loginId: String, rawPassword: String): EventEntity? {
+    val cleanLogin = loginId.trim()
+    val cleanPassword = rawPassword.trim()
+    if (cleanLogin.isEmpty() || cleanPassword.isEmpty()) return null
+
+    return writeMutex.withLock {
+      val hash = PasswordHasher.sha256(cleanPassword)
+      val found = ticketDao.findEventByCredentials(cleanLogin, hash) ?: return@withLock null
+      ticketDao.setActiveEvent(found.id)
+      found.copy(isActive = true)
+    }
+  }
+
+  suspend fun authenticateForTakeoverSnapshot(
+    loginId: String,
+    rawPassword: String,
+  ): EventSnapshot? {
+    val cleanLogin = loginId.trim()
+    val cleanPassword = rawPassword.trim()
+    if (cleanLogin.isEmpty() || cleanPassword.isEmpty()) return null
+
+    return writeMutex.withLock {
+      val hash = PasswordHasher.sha256(cleanPassword)
+      val event = ticketDao.findEventByCredentials(cleanLogin, hash) ?: return@withLock null
+      val tickets = ticketDao.getTicketsForEventOnce(event.id)
+      EventSnapshot(event = event, tickets = tickets)
+    }
+  }
+
+  suspend fun importTakenOverSnapshot(
+    name: String,
+    loginId: String,
+    passwordHash: String,
+    createdAt: Long,
+    tickets: List<TicketEntity>,
+  ): EventEntity =
+    writeMutex.withLock {
+      ticketDao.deactivateAllEvents()
+      val existing = ticketDao.findEventByNameAndLogin(name, loginId)
+      val eventId =
+        if (existing != null) {
+          ticketDao.updateEventPasswordHash(existing.id, passwordHash)
+          ticketDao.activateEvent(existing.id)
+          ticketDao.deleteTicketsForEvent(existing.id)
+          existing.id
+        } else {
+          ticketDao.insertEvent(
+            EventEntity(
+              name = name,
+              createdAt = createdAt,
+              isActive = true,
+              loginId = loginId,
+              passwordHash = passwordHash,
+            )
+          )
+        }
+
+      if (tickets.isNotEmpty()) {
+        val remapped = tickets.map { it.copy(id = 0, eventId = eventId) }
+        ticketDao.upsertTickets(remapped)
+      }
+
+      EventEntity(
+        id = eventId,
+        name = name,
+        createdAt = createdAt,
+        isActive = true,
+        loginId = loginId,
+        passwordHash = passwordHash,
+      )
+    }
 
   suspend fun clearTicketsForActiveEvent() {
     writeMutex.withLock {
@@ -86,6 +172,7 @@ class TicketRepository(private val ticketDao: TicketDao) {
     code: String,
     mode: ScanMode,
     expectedEventId: Long? = null,
+    expectedEventName: String? = null,
   ): ScanResponse {
     val cleanCode = code.trim()
     if (cleanCode.isEmpty()) {
@@ -101,11 +188,14 @@ class TicketRepository(private val ticketDao: TicketDao) {
         )
       }
 
-      if (expectedEventId != null && expectedEventId != active.id) {
+      val cleanExpectedName = expectedEventName?.trim()?.takeIf { it.isNotEmpty() }
+      val nameMatches = cleanExpectedName != null && active.name.equals(cleanExpectedName, ignoreCase = true)
+      val idMismatch = cleanExpectedName == null && expectedEventId != null && expectedEventId != active.id
+
+      if ((cleanExpectedName != null && !nameMatches) || idMismatch) {
         return@withLock ScanResponse(
           success = false,
-          message =
-            "Mauvais événement ! Ce serveur est sur « ${active.name} »",
+          message = "Mauvais événement ! Ce serveur est sur « ${active.name} »",
           eventId = active.id,
           eventName = active.name,
         )
@@ -151,6 +241,30 @@ class TicketRepository(private val ticketDao: TicketDao) {
                 eventName = active.name,
               )
             }
+          }
+        }
+        ScanMode.VERIF_PAIEMENT -> {
+          val ticket = ticketDao.getByCode(active.id, cleanCode)
+          if (ticket == null) {
+            ScanResponse(
+              success = false,
+              message = "Billet NON PAYÉ ou introuvable",
+              eventId = active.id,
+              eventName = active.name,
+            )
+          } else {
+            val entryInfo =
+              if (ticket.isUsedForEntry) {
+                " • Déjà entré à ${ticket.entryTime ?: "-"}"
+              } else {
+                " • Non encore entré"
+              }
+            ScanResponse(
+              success = true,
+              message = "Billet PAYÉ le ${ticket.paymentDate} à ${ticket.paymentTime}$entryInfo",
+              eventId = active.id,
+              eventName = active.name,
+            )
           }
         }
         ScanMode.ENTREE -> {

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.client.LanScanClient
 import com.example.model.ScanMode
 import com.example.model.ScanResponse
+import com.example.server.LanDiscovery
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ data class ClientUiState(
   val mode: ScanMode = ScanMode.CAISSE,
   val isSending: Boolean = false,
   val isTestingConnection: Boolean = false,
+  val isDiscovering: Boolean = false,
   val connectionStatus: String? = null,
   val connectionHealthy: Boolean? = null,
   val connectedEventId: Long? = null,
@@ -55,6 +57,46 @@ class ClientViewModel(application: Application) : AndroidViewModel(application) 
     autoClearJob?.cancel()
     _uiState.update {
       it.copy(mode = mode, lastResult = null, lastScannedCode = null)
+    }
+  }
+
+  fun discoverAdminOnWifi() {
+    if (_uiState.value.isDiscovering) return
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isDiscovering = true,
+          connectionStatus = "Recherche du serveur Admin sur le Wi-Fi…",
+          connectionHealthy = null,
+        )
+      }
+      val expectedName = _uiState.value.connectedEventName
+      val admins = LanDiscovery.discoverAdmins(timeoutMs = 1500)
+      val matched =
+        if (!expectedName.isNullOrBlank()) {
+          admins.firstOrNull { it.eventName.equals(expectedName, ignoreCase = true) }
+            ?: admins.firstOrNull()
+        } else {
+          admins.firstOrNull()
+        }
+
+      if (matched == null) {
+        _uiState.update {
+          it.copy(
+            isDiscovering = false,
+            connectionHealthy = false,
+            connectionStatus = "Aucun serveur Admin trouvé sur ce Wi-Fi",
+          )
+        }
+      } else {
+        _uiState.update {
+          it.copy(
+            isDiscovering = false,
+            serverIp = matched.ip,
+          )
+        }
+        testConnection()
+      }
     }
   }
 
@@ -113,37 +155,74 @@ class ClientViewModel(application: Application) : AndroidViewModel(application) 
 
     viewModelScope.launch {
       _uiState.update { it.copy(isSending = true, lastScannedCode = code) }
-      val response =
+
+      var activeIp = current.serverIp
+      var response =
         scanClient.sendScan(
-          ip = current.serverIp,
+          ip = activeIp,
           code = code,
           mode = current.mode,
           expectedEventId = current.connectedEventId,
+          expectedEventName = current.connectedEventName,
         )
+
+      // Bascule automatique si l'ancien Admin s'est éteint et qu'un Admin de relève est actif sur le Wi-Fi
+      var failoverNotice: String? = null
+      if (response.isNetworkUnreachable) {
+        val admins = LanDiscovery.discoverAdmins(timeoutMs = 1300)
+        val expectedName = current.connectedEventName
+        val candidate =
+          if (!expectedName.isNullOrBlank()) {
+            admins.firstOrNull {
+              it.ip != activeIp && it.eventName.equals(expectedName, ignoreCase = true)
+            }
+          } else {
+            admins.firstOrNull { it.ip != activeIp }
+          }
+
+        if (candidate != null) {
+          activeIp = candidate.ip
+          response =
+            scanClient.sendScan(
+              ip = activeIp,
+              code = code,
+              mode = current.mode,
+              expectedEventId = candidate.eventId,
+              expectedEventName = candidate.eventName ?: expectedName,
+            )
+          failoverNotice = "Basculé sur le nouvel Admin ($activeIp)"
+        }
+      }
 
       _uiState.update { state ->
         val detectedId = response.eventId
         val detectedName = response.eventName
+        val expectedName = state.connectedEventName
         val hasMismatch =
-          state.connectedEventId != null &&
-            detectedId != null &&
-            detectedId != state.connectedEventId
+          expectedName != null &&
+            detectedName != null &&
+            !detectedName.equals(expectedName, ignoreCase = true)
 
         state.copy(
           isSending = false,
+          serverIp = activeIp,
           lastResult = response,
           lastScannedCode = code,
-          // Si le client n'avait pas encore testé le serveur, on mémorise l'événement reçu
-          connectedEventId = state.connectedEventId ?: detectedId,
-          connectedEventName = state.connectedEventName ?: detectedName,
+          connectedEventId = if (hasMismatch) state.connectedEventId else (detectedId ?: state.connectedEventId),
+          connectedEventName = if (hasMismatch) state.connectedEventName else (detectedName ?: state.connectedEventName),
           connectionHealthy =
-            if (state.connectedEventId == null && detectedName != null) true
-            else state.connectionHealthy,
+            when {
+              failoverNotice != null -> true
+              state.connectedEventName == null && detectedName != null -> true
+              response.isNetworkUnreachable -> false
+              else -> state.connectionHealthy
+            },
           connectionStatus =
-            if (state.connectedEventId == null && detectedName != null) {
-              "Connecté • Événement : $detectedName"
-            } else {
-              state.connectionStatus
+            when {
+              failoverNotice != null -> failoverNotice
+              state.connectedEventName == null && detectedName != null ->
+                "Connecté • Événement : $detectedName"
+              else -> state.connectionStatus
             },
           mismatchedEventId = if (hasMismatch) detectedId else null,
           mismatchedEventName = if (hasMismatch) detectedName else null,

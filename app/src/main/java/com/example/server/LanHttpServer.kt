@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 class LanHttpServer(
@@ -86,7 +87,7 @@ class LanHttpServer(
 
   private suspend fun handleClient(client: Socket) {
     client.use { socket ->
-      socket.soTimeout = 5000
+      socket.soTimeout = 6000
       val input = BufferedInputStream(socket.getInputStream())
       val request = readHttpRequest(input) ?: return
 
@@ -99,6 +100,9 @@ class LanHttpServer(
         }
         request.method == "POST" && request.path == "/scan" -> {
           handleScanRequest(socket, request.body)
+        }
+        request.method == "POST" && request.path == "/admin/takeover" -> {
+          handleAdminTakeoverRequest(socket, request.body)
         }
         else -> {
           val json =
@@ -142,10 +146,17 @@ class LanHttpServer(
         } else {
           null
         }
+      val expectedEventName =
+        if (json.has("expectedEventName") && !json.isNull("expectedEventName")) {
+          json.optString("expectedEventName", "").takeIf { it.isNotBlank() }
+        } else {
+          null
+        }
 
       val mode =
         when (modeStr) {
           "CAISSE" -> ScanMode.CAISSE
+          "VERIF_PAIEMENT" -> ScanMode.VERIF_PAIEMENT
           "ENTREE" -> ScanMode.ENTREE
           else -> null
         }
@@ -167,7 +178,7 @@ class LanHttpServer(
         return
       }
 
-      val result = repository.processScan(code, mode, expectedEventId)
+      val result = repository.processScan(code, mode, expectedEventId, expectedEventName)
       _scanLogs.tryEmit(
         ScanLogEntry(
           id = logIdGen.getAndIncrement(),
@@ -193,6 +204,73 @@ class LanHttpServer(
         JSONObject()
           .put("success", false)
           .put("message", "Requête JSON invalide : ${e.message ?: "Erreur"}")
+          .toString()
+      writeHttpResponse(socket, 400, "Bad Request", err)
+    }
+  }
+
+  private suspend fun handleAdminTakeoverRequest(socket: Socket, rawBody: String) {
+    try {
+      val json = JSONObject(rawBody)
+      val loginId = json.optString("loginId", "").trim()
+      val password = json.optString("password", "").trim()
+
+      if (loginId.isEmpty() || password.isEmpty()) {
+        val err =
+          JSONObject()
+            .put("success", false)
+            .put("message", "Identifiant et mot de passe requis")
+            .toString()
+        writeHttpResponse(socket, 400, "Bad Request", err)
+        return
+      }
+
+      val snapshot = repository.authenticateForTakeoverSnapshot(loginId, password)
+      if (snapshot == null) {
+        val err =
+          JSONObject()
+            .put("success", false)
+            .put("message", "Identifiant ou mot de passe incorrect")
+            .toString()
+        writeHttpResponse(socket, 401, "Unauthorized", err)
+        return
+      }
+
+      val eventJson =
+        JSONObject()
+          .put("name", snapshot.event.name)
+          .put("loginId", snapshot.event.loginId)
+          .put("passwordHash", snapshot.event.passwordHash)
+          .put("createdAt", snapshot.event.createdAt)
+
+      val ticketsArray = JSONArray()
+      for (t in snapshot.tickets) {
+        ticketsArray.put(
+          JSONObject()
+            .put("code", t.code)
+            .put("paymentDate", t.paymentDate)
+            .put("paymentTime", t.paymentTime)
+            .put("createdAt", t.createdAt)
+            .put("isUsedForEntry", t.isUsedForEntry)
+            .put("entryDate", t.entryDate ?: JSONObject.NULL)
+            .put("entryTime", t.entryTime ?: JSONObject.NULL)
+        )
+      }
+
+      val responseJson =
+        JSONObject()
+          .put("success", true)
+          .put("message", "Relève Admin synchronisée (${snapshot.tickets.size} billets)")
+          .put("event", eventJson)
+          .put("tickets", ticketsArray)
+          .toString()
+
+      writeHttpResponse(socket, 200, "OK", responseJson)
+    } catch (e: Exception) {
+      val err =
+        JSONObject()
+          .put("success", false)
+          .put("message", "Erreur de synchronisation : ${e.message ?: "Inconnue"}")
           .toString()
       writeHttpResponse(socket, 400, "Bad Request", err)
     }

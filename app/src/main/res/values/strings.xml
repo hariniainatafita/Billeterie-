@@ -23,7 +23,7 @@
     <string name="admin_registry_empty">Aucun billet enregistré pour cet événement.</string>
     <string name="admin_refresh_ip">Actualiser l\'IP</string>
     <string name="admin_create_event_title">Créer un événement</string>
-    <string name="admin_create_event_desc">Vous devez d\'abord créer ou activer un événement avant de recevoir des scans Caisse ou Entrée.</string>
+    <string name="admin_create_event_desc">Créez un événement avec un identifiant et un mot de passe afin de pouvoir reprendre le contrôle Admin sur un autre smartphone en cas de batterie faible.</string>
     <string name="admin_event_name_hint">Ex : Concert Palais 2026</string>
     <string name="admin_create_event_btn">Créer et activer</string>
     <string name="admin_switch_event">Événements</string>
@@ -34,6 +34,7 @@
     <string name="client_ip_hint">Ex : 192.168.43.1</string>
     <string name="client_test_connection">Tester</string>
     <string name="client_mode_caisse">Caisse</string>
+    <string name="client_mode_verif">Paiement</string>
     <string name="client_mode_entree">Entrée</string>
     <string name="client_manual_entry">Saisie manuelle</string>
     <string name="client_camera_permission_title">Accès caméra requis</string>

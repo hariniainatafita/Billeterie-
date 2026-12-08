@@ -18,8 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -31,10 +34,16 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,6 +83,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -97,10 +109,21 @@ fun AdminScreen(
   val snackbarHostState = remember { SnackbarHostState() }
 
   var selectedTab by remember { mutableIntStateOf(0) } // 0 = Journal, 1 = Registre
+  var setupTab by remember { mutableIntStateOf(0) } // 0 = Créer, 1 = Reprendre (Relève)
   var showEventManagerDialog by remember { mutableStateOf(false) }
   var showResetConfirmDialog by remember { mutableStateOf(false) }
-  var inlineEventName by remember { mutableStateOf("") }
-  var dialogEventName by remember { mutableStateOf("") }
+
+  // Champs création événement
+  var eventNameInput by remember { mutableStateOf("") }
+  var loginIdInput by remember { mutableStateOf("") }
+  var passwordInput by remember { mutableStateOf("") }
+  var showCreatePass by remember { mutableStateOf(false) }
+
+  // Champs relève / connexion événement existant
+  var takeoverIpInput by remember { mutableStateOf("192.168.43.1") }
+  var takeoverLoginInput by remember { mutableStateOf("") }
+  var takeoverPasswordInput by remember { mutableStateOf("") }
+  var showTakeoverPass by remember { mutableStateOf(false) }
 
   LaunchedEffect(uiState.statusBanner) {
     val msg = uiState.statusBanner
@@ -251,9 +274,10 @@ fun AdminScreen(
             }
 
             if (uiState.activeEvent != null) {
+              val active = uiState.activeEvent!!
               Spacer(modifier = Modifier.height(8.dp))
               Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
               ) {
@@ -268,15 +292,43 @@ fun AdminScreen(
                     modifier = Modifier.size(20.dp),
                   )
                   Spacer(modifier = Modifier.width(8.dp))
-                  Text(
-                    text = "Événement actif : ${uiState.activeEvent!!.name}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f).testTag("active_event_name_text"),
-                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "Événement : ${active.name}",
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.testTag("active_event_name_text"),
+                    )
+                    if (active.loginId.isNotBlank()) {
+                      Text(
+                        text = "Identifiant relève : ${active.loginId}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    if (uiState.syncSourceIp != null) {
+                      Text(
+                        text =
+                          if (uiState.isAutoSyncActive) {
+                            "Synchro auto (5s) active depuis ${uiState.syncSourceIp}"
+                          } else {
+                            "Copié depuis ${uiState.syncSourceIp} (Mode autonome)"
+                          },
+                        style = MaterialTheme.typography.bodySmall,
+                        color =
+                          if (uiState.isAutoSyncActive) SuccessGreen
+                          else MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  }
+                  if (uiState.syncSourceIp != null) {
+                    TextButton(onClick = { viewModel.toggleAutoSync() }) {
+                      Text(if (uiState.isAutoSyncActive) "Pause sync" else "Sync 5s")
+                    }
+                  }
                   TextButton(onClick = { showEventManagerDialog = true }) {
-                    Text("Changer")
+                    Text("Gérer")
                   }
                 }
               }
@@ -284,7 +336,7 @@ fun AdminScreen(
           }
         }
 
-        // Si aucun événement actif : obligation de créer ou sélectionner un événement avant tout scan
+        // Si aucun événement actif : Créer avec ID+Mot de passe OU Reprendre (Relève) depuis un autre Admin
         if (uiState.activeEvent == null) {
           Surface(
             color = MaterialTheme.colorScheme.surface,
@@ -293,66 +345,217 @@ fun AdminScreen(
             modifier = Modifier.fillMaxWidth().weight(1f),
           ) {
             Column(
-              modifier = Modifier.fillMaxSize().padding(20.dp),
-              verticalArrangement = Arrangement.spacedBy(14.dp),
+              modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                  imageVector = Icons.Rounded.Event,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(28.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                  text = stringResource(R.string.admin_create_event_title),
-                  style = MaterialTheme.typography.titleLarge,
-                )
+              SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                  selected = setupTab == 0,
+                  onClick = {
+                    setupTab = 0
+                    viewModel.clearTakeoverError()
+                  },
+                  shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                ) {
+                  Text("Nouvel événement")
+                }
+                SegmentedButton(
+                  selected = setupTab == 1,
+                  onClick = { setupTab = 1 },
+                  shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                ) {
+                  Text("Reprendre (Relève)")
+                }
               }
-              Text(
-                text = stringResource(R.string.admin_create_event_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              OutlinedTextField(
-                value = inlineEventName,
-                onValueChange = { inlineEventName = it },
-                label = { Text("Nom de l'événement") },
-                placeholder = { Text(stringResource(R.string.admin_event_name_hint)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("create_event_input"),
-              )
-              Button(
-                onClick = {
-                  val name = inlineEventName.trim()
-                  if (name.isNotEmpty()) {
-                    viewModel.createEvent(name)
-                    inlineEventName = ""
+
+              if (setupTab == 0) {
+                Text(
+                  text = stringResource(R.string.admin_create_event_desc),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                  value = eventNameInput,
+                  onValueChange = { eventNameInput = it },
+                  label = { Text("Nom de l'événement") },
+                  placeholder = { Text(stringResource(R.string.admin_event_name_hint)) },
+                  leadingIcon = { Icon(Icons.Rounded.Event, contentDescription = null) },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("create_event_input"),
+                )
+                OutlinedTextField(
+                  value = loginIdInput,
+                  onValueChange = { loginIdInput = it },
+                  label = { Text("Identifiant Admin (relève)") },
+                  placeholder = { Text("Ex : admin_gala") },
+                  leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("create_event_login_input"),
+                )
+                OutlinedTextField(
+                  value = passwordInput,
+                  onValueChange = { passwordInput = it },
+                  label = { Text("Mot de passe") },
+                  placeholder = { Text("Pour reprendre sur un autre téléphone") },
+                  leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                  trailingIcon = {
+                    IconButton(onClick = { showCreatePass = !showCreatePass }) {
+                      Icon(
+                        imageVector =
+                          if (showCreatePass) Icons.Rounded.VisibilityOff
+                          else Icons.Rounded.Visibility,
+                        contentDescription = null,
+                      )
+                    }
+                  },
+                  visualTransformation =
+                    if (showCreatePass) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("create_event_password_input"),
+                )
+                Button(
+                  onClick = {
+                    viewModel.createEvent(eventNameInput, loginIdInput, passwordInput)
+                    eventNameInput = ""
+                    loginIdInput = ""
+                    passwordInput = ""
+                  },
+                  enabled =
+                    eventNameInput.trim().isNotEmpty() &&
+                      loginIdInput.trim().isNotEmpty() &&
+                      passwordInput.trim().isNotEmpty(),
+                  shape = RoundedCornerShape(14.dp),
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .minimumInteractiveComponentSize()
+                      .testTag("create_event_button"),
+                ) {
+                  Icon(imageVector = Icons.Rounded.Add, contentDescription = null)
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(stringResource(R.string.admin_create_event_btn))
+                }
+              } else {
+                Text(
+                  text =
+                    "Entrez l'IP de l'Admin 1 (ou cliquez sur Détecter) avec l'identifiant et le mot de passe pour copier tous les billets et activer la synchro automatique toutes les 5s.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  OutlinedTextField(
+                    value = takeoverIpInput,
+                    onValueChange = {
+                      takeoverIpInput = it
+                      viewModel.clearTakeoverError()
+                    },
+                    label = { Text("IP Admin 1 (vide si local)") },
+                    placeholder = { Text("Ex : 192.168.43.1") },
+                    leadingIcon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("takeover_ip_input"),
+                  )
+                  OutlinedButton(
+                    onClick = {
+                      viewModel.discoverSourceAdmins { foundIp -> takeoverIpInput = foundIp }
+                    },
+                    enabled = !uiState.isDiscoveringAdmins,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("discover_source_admin_button"),
+                  ) {
+                    Text(if (uiState.isDiscoveringAdmins) "…" else "Détecter")
                   }
-                },
-                enabled = inlineEventName.trim().isNotEmpty(),
-                shape = RoundedCornerShape(14.dp),
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("create_event_button"),
-              ) {
-                Icon(imageVector = Icons.Rounded.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.admin_create_event_btn))
+                }
+                OutlinedTextField(
+                  value = takeoverLoginInput,
+                  onValueChange = {
+                    takeoverLoginInput = it
+                    viewModel.clearTakeoverError()
+                  },
+                  label = { Text("Identifiant de l'événement") },
+                  leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("takeover_login_input"),
+                )
+                OutlinedTextField(
+                  value = takeoverPasswordInput,
+                  onValueChange = {
+                    takeoverPasswordInput = it
+                    viewModel.clearTakeoverError()
+                  },
+                  label = { Text("Mot de passe") },
+                  leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                  trailingIcon = {
+                    IconButton(onClick = { showTakeoverPass = !showTakeoverPass }) {
+                      Icon(
+                        imageVector =
+                          if (showTakeoverPass) Icons.Rounded.VisibilityOff
+                          else Icons.Rounded.Visibility,
+                        contentDescription = null,
+                      )
+                    }
+                  },
+                  visualTransformation =
+                    if (showTakeoverPass) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("takeover_password_input"),
+                )
+
+                if (uiState.takeoverError != null) {
+                  Text(
+                    text = uiState.takeoverError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ErrorCrimson,
+                  )
+                }
+
+                Button(
+                  onClick = {
+                    viewModel.takeoverFromRemoteAdmin(
+                      sourceAdminIp = takeoverIpInput,
+                      loginId = takeoverLoginInput,
+                      password = takeoverPasswordInput,
+                    )
+                  },
+                  enabled =
+                    !uiState.isSyncingTakeover &&
+                      takeoverLoginInput.trim().isNotEmpty() &&
+                      takeoverPasswordInput.trim().isNotEmpty(),
+                  shape = RoundedCornerShape(14.dp),
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .minimumInteractiveComponentSize()
+                      .testTag("takeover_submit_button"),
+                ) {
+                  if (uiState.isSyncingTakeover) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(18.dp),
+                      strokeWidth = 2.dp,
+                      color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Synchronisation…")
+                  } else {
+                    Icon(imageVector = Icons.Rounded.Sync, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Reprendre l'événement")
+                  }
+                }
               }
 
               if (uiState.events.isNotEmpty()) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text(
-                  text = "Événements enregistrés :",
+                  text = "Événements sur ce téléphone :",
                   style = MaterialTheme.typography.titleMedium,
                 )
-                LazyColumn(
-                  modifier = Modifier.weight(1f),
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  items(items = uiState.events, key = { it.id }) { ev ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  uiState.events.forEach { ev ->
                     EventItemRow(
                       event = ev,
                       onSelect = { viewModel.selectEvent(ev) },
@@ -444,7 +647,6 @@ fun AdminScreen(
             }
           }
 
-          // Bascule Journal en direct / Registre enregistré
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
               selected = selectedTab == 0,
@@ -514,41 +716,158 @@ fun AdminScreen(
     }
   }
 
-  // Dialogue de gestion / création / suppression d'événements
+  // Dialogue de gestion : Créer, Reprendre (Relève) ou Changer d'événement
   if (showEventManagerDialog) {
+    var dialogMode by remember { mutableIntStateOf(0) }
+    var dName by remember { mutableStateOf("") }
+    var dLogin by remember { mutableStateOf("") }
+    var dPass by remember { mutableStateOf("") }
+    var dSourceIp by remember { mutableStateOf("192.168.43.1") }
+
     AlertDialog(
-      onDismissRequest = { showEventManagerDialog = false },
-      title = { Text("Gérer les événements") },
+      onDismissRequest = {
+        showEventManagerDialog = false
+        viewModel.clearTakeoverError()
+      },
+      title = { Text("Événements & Relève Admin") },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(
-            value = dialogEventName,
-            onValueChange = { dialogEventName = it },
-            label = { Text("Nouvel événement") },
-            placeholder = { Text(stringResource(R.string.admin_event_name_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
-          Button(
-            onClick = {
-              val name = dialogEventName.trim()
-              if (name.isNotEmpty()) {
-                viewModel.createEvent(name)
-                dialogEventName = ""
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+              selected = dialogMode == 0,
+              onClick = { dialogMode = 0 },
+              shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            ) {
+              Text("Créer")
+            }
+            SegmentedButton(
+              selected = dialogMode == 1,
+              onClick = { dialogMode = 1 },
+              shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            ) {
+              Text("Relève LAN")
+            }
+          }
+
+          if (dialogMode == 0) {
+            OutlinedTextField(
+              value = dName,
+              onValueChange = { dName = it },
+              label = { Text("Nom de l'événement") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+              value = dLogin,
+              onValueChange = { dLogin = it },
+              label = { Text("Identifiant") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+              value = dPass,
+              onValueChange = { dPass = it },
+              label = { Text("Mot de passe") },
+              visualTransformation = PasswordVisualTransformation(),
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+              onClick = {
+                viewModel.createEvent(dName, dLogin, dPass)
                 showEventManagerDialog = false
+              },
+              enabled =
+                dName.trim().isNotEmpty() &&
+                  dLogin.trim().isNotEmpty() &&
+                  dPass.trim().isNotEmpty(),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(imageVector = Icons.Rounded.Add, contentDescription = null)
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Créer et activer")
+            }
+          } else {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              OutlinedTextField(
+                value = dSourceIp,
+                onValueChange = {
+                  dSourceIp = it
+                  viewModel.clearTakeoverError()
+                },
+                label = { Text("IP Admin 1 (vide si local)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+              )
+              OutlinedButton(
+                onClick = {
+                  viewModel.discoverSourceAdmins { foundIp -> dSourceIp = foundIp }
+                },
+                enabled = !uiState.isDiscoveringAdmins,
+              ) {
+                Text(if (uiState.isDiscoveringAdmins) "…" else "Détecter")
               }
-            },
-            enabled = dialogEventName.trim().isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Icon(imageVector = Icons.Rounded.Add, contentDescription = null)
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Créer et activer")
+            }
+            OutlinedTextField(
+              value = dLogin,
+              onValueChange = {
+                dLogin = it
+                viewModel.clearTakeoverError()
+              },
+              label = { Text("Identifiant") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+              value = dPass,
+              onValueChange = {
+                dPass = it
+                viewModel.clearTakeoverError()
+              },
+              label = { Text("Mot de passe") },
+              visualTransformation = PasswordVisualTransformation(),
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            if (uiState.takeoverError != null) {
+              Text(
+                text = uiState.takeoverError!!,
+                style = MaterialTheme.typography.bodySmall,
+                color = ErrorCrimson,
+              )
+            }
+            Button(
+              onClick = {
+                viewModel.takeoverFromRemoteAdmin(
+                  sourceAdminIp = dSourceIp,
+                  loginId = dLogin,
+                  password = dPass,
+                  onSuccess = { showEventManagerDialog = false },
+                )
+              },
+              enabled =
+                !uiState.isSyncingTakeover &&
+                  dLogin.trim().isNotEmpty() &&
+                  dPass.trim().isNotEmpty(),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(imageVector = Icons.Rounded.Sync, contentDescription = null)
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Synchroniser et activer")
+            }
           }
 
           if (uiState.events.isNotEmpty()) {
             HorizontalDivider()
-            Text("Événements existants :", style = MaterialTheme.typography.labelLarge)
+            Text("Enregistrés sur ce téléphone :", style = MaterialTheme.typography.labelLarge)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               uiState.events.forEach { ev ->
                 EventItemRow(
@@ -565,12 +884,18 @@ fun AdminScreen(
         }
       },
       confirmButton = {
-        TextButton(onClick = { showEventManagerDialog = false }) { Text("Fermer") }
+        TextButton(
+          onClick = {
+            showEventManagerDialog = false
+            viewModel.clearTakeoverError()
+          }
+        ) {
+          Text("Fermer")
+        }
       },
     )
   }
 
-  // Dialogue de confirmation de suppression / restauration du registre
   if (showResetConfirmDialog) {
     val activeName = uiState.activeEvent?.name.orEmpty()
     AlertDialog(
@@ -645,11 +970,21 @@ private fun EventItemRow(
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
         )
-        if (event.isActive) {
+        val sub =
+          buildString {
+            if (event.loginId.isNotBlank()) append("ID: ${event.loginId}")
+            if (event.isActive) {
+              if (isNotEmpty()) append(" • ")
+              append("Actif")
+            }
+          }
+        if (sub.isNotEmpty()) {
           Text(
-            text = "Actif",
+            text = sub,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
+            color =
+              if (event.isActive) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
@@ -708,7 +1043,8 @@ private fun RegisteredTicketRow(
   onDelete: () -> Unit,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+    modifier =
+      Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Icon(
